@@ -53,6 +53,30 @@ jobs:
           mkdir -p release-apks
           find . -path "*/build/outputs/apk/debug/*.apk" -exec cp {} release-apks/ \;
 
+      - name: Verify APKs
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          COUNT=$(ls release-apks/*.apk 2>/dev/null | wc -l)
+          if [ "$COUNT" -eq 0 ]; then echo "::error::No APKs were produced"; exit 1; fi
+          {
+            echo "### Built APKs"
+            echo ""
+            echo "Install **app-arm64-v8a-debug.apk** on almost all phones (use armeabi-v7a only for old 32-bit phones)."
+            echo ""
+            echo "| File | Size | CPU | SHA-256 |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for APK in release-apks/*.apk; do
+            "$BT/apksigner" verify --print-certs "$APK" || { echo "::error::$APK failed signature verification"; exit 1; }
+            BYTES=$(stat -c %s "$APK")
+            SIZE=$(numfmt --to=iec "$BYTES")
+            SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+            CPU=$("$BT/aapt2" dump badging "$APK" | grep -m1 "^native-code" | sed "s/native-code: //" || true)
+            echo "| $(basename "$APK") | $SIZE | $CPU | \`${SHA:0:16}...\` |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$(basename "$APK"): $SIZE, CPU: $CPU, sha256: $SHA"
+            if [ "$BYTES" -gt 300000000 ]; then echo "::warning::$(basename "$APK") is $SIZE - very large, may fail to install on phones"; fi
+          done
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -65,4 +89,8 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Snagly GeckoView Build #${{ github.run_number }}
+          body: |
+            Install **app-arm64-v8a-debug.apk** on almost all phones.
+            Use **app-armeabi-v7a-debug.apk** only for older 32-bit phones, and **app-x86_64-debug.apk** only for x86 emulators.
+            If you already have Snagly installed from an earlier build, uninstall it first (builds before this one were signed with a different key).
           files: release-apks/*.apk
