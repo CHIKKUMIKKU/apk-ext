@@ -29,8 +29,9 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
           if [ -f build.gradle.kts ] || [ -f build.gradle ]; then
-            gradle assembleDebug --stacktrace
+            gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           else
             # Repo contains the project only as a zip (e.g. Snagly-GeckoView-Update.zip,
             # Snagly-GeckoView-Updated.zip or Snagly-Android-Repo.zip): unpack and build it.
@@ -45,8 +46,33 @@ jobs:
               # Zip may contain a single top-level folder
               cd "$(dirname "$(find . -maxdepth 2 -name build.gradle.kts | head -n 1)")"
             fi
-            gradle assembleDebug --stacktrace
+            gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           fi
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          LOG="$GITHUB_WORKSPACE/build.log"
+          [ -f "$LOG" ] || { echo "No build.log found"; exit 0; }
+          {
+            echo "### Build failed - key errors"
+            echo
+            echo '```'
+            # Gradle's own explanation of the failure
+            awk '/\* What went wrong:/{f=1} /\* Try:/{f=0} f' "$LOG" | head -n 40 || true
+            # Kotlin compiler errors (file:line: message)
+            grep -E '^e: ' "$LOG" | head -n 40 | cut -c1-400 || true
+            # AAPT2 / resource errors
+            grep -E 'AAPT: error|error: ' "$LOG" | head -n 20 | cut -c1-400 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - name: Collect APKs
         run: |
